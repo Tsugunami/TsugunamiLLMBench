@@ -53,7 +53,7 @@ input { accent-color: var(--accent); }
 .run-picker label:has(:disabled) { opacity: .62; }
 .run-color, .compact-mark { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--run-color); flex: 0 0 auto; }
 main { padding: 12px 0 18px; }
-#message { margin-bottom: 12px; color: var(--limit); }
+#message { margin-bottom: 12px; color: var(--limit); white-space: pre-line; overflow-wrap: anywhere; }
 #message:empty { display: none; }
 .toolbar, .section-head, .section-title, .controls, .timeline, .legend {
   display: flex; align-items: center; gap: 8px 12px;
@@ -87,8 +87,17 @@ table th, table td { min-width: 0; }
 .score td:last-child { border-radius: 0 6px 6px 0; }
 .model-name { color: var(--run-color); font-size: 1.02rem; font-weight: 750; }
 .model-caption { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-heading, .rank-model { display: flex; min-width: 0; align-items: baseline; gap: 6px; }
+.os-badge {
+  flex: 0 0 auto; padding: 1px 5px; border: 1px solid; border-radius: 4px;
+  font-size: .68rem; font-weight: 750; line-height: 1.16; white-space: nowrap;
+}
+.os-win { color: #a9d7ff; background: #203b52; border-color: #436687; }
+.os-linux { color: #ffdf99; background: #463722; border-color: #745c38; }
+.os-mac { color: #e2c9ff; background: #392a50; border-color: #695682; }
+.os-unknown { color: #c7d1db; background: #303944; border-color: #52616f; }
 .model-settings {
-  max-width: 100%; min-height: 0; padding: 0; border: 0;
+  min-width: 0; max-width: 100%; min-height: 0; padding: 0; border: 0;
   background: none; color: inherit; text-align: left; line-height: 1.14;
 }
 .model-settings:hover { text-decoration: underline; }
@@ -184,7 +193,7 @@ table th, table td { min-width: 0; }
 }
 .rank-number { font-variant-numeric: tabular-nums; font-weight: 750; white-space: nowrap; }
 .rank-feature .rank-number { grid-area: rank; color: var(--place-tint); font-size: var(--place-size); }
-.rank-feature .rank-name {
+.rank-feature .rank-model {
   grid-area: name; color: var(--run-color); font-size: var(--name-size); font-weight: 700;
   line-height: 1.2; overflow-wrap: anywhere;
 }
@@ -200,7 +209,8 @@ table th, table td { min-width: 0; }
   padding: 3px 4px; border-top: 1px solid var(--line); font-size: .84rem;
 }
 .rank-line .rank-number { color: var(--muted); }
-.rank-line .rank-name { color: var(--run-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-line .rank-model { color: var(--run-color); }
+.rank-line .rank-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rank-mode { display: inline-flex; align-items: stretch; overflow: visible; }
 .rank-mode button { min-height: 27px; padding: 3px 10px; border-radius: 0; font-size: .8rem; }
 .rank-mode button:first-child { border-radius: 6px 0 0 6px; }

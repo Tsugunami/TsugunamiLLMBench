@@ -21,9 +21,12 @@ HERE = Path(__file__).resolve().parent
 TRUTH_SHA256 = "56a51aeed719710b329fe33ea38bea24123b96c787acb05517b3041f27077aa3"
 TRUTH_CATEGORIES = {"math": "数理", "code": "コード", "reason": "科学", "ifeval": "指示遵守"}
 DEFAULT_OPTIONS = {"temperature": 1, "top_p": 0.95, "max_tokens": 32768}
-REQUIRED_PROFILE = ("quantization", "engine", "gpu", "thinking", "thinking_budget",
+REQUIRED_PROFILE = ("os", "quantization", "engine", "gpu", "thinking", "thinking_budget",
                     "context_tokens", "kv_cache", "drafting", "top_k", "server_parallel", "cache")
-PROFILE_FIELDS = (*REQUIRED_PROFILE, "cpu", "ram", "extra")
+PROFILE_FIELDS = (*REQUIRED_PROFILE, "cpu", "ram", "extra", "grader")
+GRADER_REVISION = "16de22460430601fcc7821d01cba828043f373a3"
+WINDOWS_GRADER_LABEL = "TruthBenchmark 1.3.3 (Windows x64)"
+LINUX_GRADER_LABEL = "TruthBenchmark 1.3.3 (Linux adapter)"
 REQUEST_FIELDS = {*DEFAULT_OPTIONS, "top_k", "reasoning_effort", "thinking_budget_tokens",
                   "reasoning_budget_tokens", "chat_template_kwargs"}
 FINAL_VERDICTS = {"pass", "fail", "limit"}
@@ -46,8 +49,12 @@ def truth_directory(explicit):
     if explicit:
         return explicit.resolve()
     local = Path(os.environ.get("LOCALAPPDATA", Path.home()))
-    for relative in ("io.bairedon.truthbench.public/Truth200-v1",
-                     "TsugunamiLLMBench/Truth200-v1", "LocalLLM/Truth200-v1"):
+    if sys.platform == "linux":
+        native = HERE / "private" / "linux-truth200"
+        if (native / "truth200.json.gz").is_file():
+            return native
+        raise ValueError("Prepare the Linux runtime first; see docs/LINUX.md")
+    for relative in ("io.bairedon.truthbench.public/Truth200-v1", "TsugunamiLLMBench/Truth200-v1", "LocalLLM/Truth200-v1"):
         candidate = local / relative
         if (candidate / "truth200.json.gz").is_file():
             return candidate
@@ -60,6 +67,29 @@ def truth_items(directory):
     if hashlib.sha256(raw).hexdigest() != TRUTH_SHA256:
         raise ValueError("Truth 200 checksum differs from the supported version")
     return json.loads(raw)["items"]
+
+
+def grader_directory(directory):
+    grader = directory / "grader"
+    grader_command(grader)
+    return grader
+
+
+def grader_command(directory):
+    if os.name == "nt":
+        python = directory / "python.exe"
+        if python.is_file() and (directory / "worker.py").is_file():
+            return [str(python), "-I", "-u", "worker.py"]
+        raise ValueError("Prepare the TruthBenchmark 1.3.3 Windows grading runtime; see docs/WINDOWS.md")
+    if sys.platform == "linux":
+        marker = directory / "linux-runtime.json"
+        if marker.is_file() and (directory / "linux_entry.py").is_file():
+            config = read_json(marker)
+            python = Path(config["python"])
+            if config.get("upstream") == GRADER_REVISION and python.is_absolute() and python.is_file():
+                return [str(python), "-I", "-B", "-u", "linux_entry.py", "worker"]
+        raise ValueError("Prepare the Linux grading runtime using tools/prepare_linux.py; see docs/LINUX.md")
+    raise ValueError("Grading requires Windows x64 or the Linux x86_64 runtime")
 
 
 def public_questions(items):
@@ -80,7 +110,7 @@ def result_set(questions, records, reference=False):
 
 def grade(directory, item, answer):
     result = subprocess.run(
-        [str(directory / "python.exe"), "-I", "-u", "worker.py"], cwd=directory,
+        grader_command(directory), cwd=directory,
         input=(json.dumps({"item": item, "answer": answer}) + "\n").encode("utf-8"),
         capture_output=True, timeout=650, check=True,
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
@@ -92,7 +122,8 @@ def grade(directory, item, answer):
 
 
 def number(value):
-    return type(value) in (int, float) and math.isfinite(value)
+    return ((type(value) is int and abs(value) < 2**53)
+            or (type(value) is float and math.isfinite(value)))
 
 
 def profile_from(path):
@@ -105,6 +136,8 @@ def profile_from(path):
             raise ValueError(f"Record {field} in the run profile")
     if type(profile["context_tokens"]) is not int or profile["context_tokens"] <= 0:
         raise ValueError("context_tokens must be a positive integer")
+    if profile["os"] not in ("Windows", "Linux", "macOS", "未記録"):
+        raise ValueError("Use Windows, Linux, macOS, or 未記録 for the inference server OS")
     if any(not isinstance(v, str) and not number(v) for v in profile.values()):
         raise ValueError("Profile values must be strings or numbers")
     return profile
@@ -112,6 +145,10 @@ def profile_from(path):
 
 def request_options(path):
     changes = read_json(path) if path else {}
+    return {**DEFAULT_OPTIONS, **validate_options(changes)}
+
+
+def validate_options(changes):
     if not isinstance(changes, dict) or not changes.keys() <= REQUEST_FIELDS:
         raise ValueError("Use only the generation parameters documented in docs/PROTOCOL.md")
     for name, value in changes.items():
@@ -123,7 +160,7 @@ def request_options(path):
                 raise ValueError("Invalid reasoning_effort")
         elif not number(value):
             raise ValueError(f"{name} must be a number")
-    return {**DEFAULT_OPTIONS, **changes}
+    return changes
 
 
 def ratio(value, duration):
@@ -182,7 +219,7 @@ def stream_chat(url, model, question, options, timeout):
                         first_text = time.perf_counter() - start
                     answer.append(text)
                 finish = choice.get("finish_reason") or finish
-    if not done and not finish:
+    if not finish and not (done and ttft is not None):
         raise ValueError("the stream ended without a completion marker")
     seconds = time.perf_counter() - start
     tokens = usage.get("completion_tokens")
@@ -240,10 +277,8 @@ def run(args):
     directory = truth_directory(args.truth_dir)
     items = truth_items(directory)
     questions = public_questions(items)
-    grader = directory / "grader"
-    if not (grader / "python.exe").is_file() or not (grader / "worker.py").is_file():
-        raise ValueError("The Windows TruthBenchmark grading runtime is missing")
-    profile = profile_from(args.profile)
+    grader = grader_directory(directory)
+    profile = {**profile_from(args.profile), "grader": WINDOWS_GRADER_LABEL if os.name == "nt" else LINUX_GRADER_LABEL}
     options = request_options(args.options)
     config = {"model": args.model, "options": options}
     run_record = {"name": args.label, "config": config, "profile": profile, "results": {}}
@@ -257,7 +292,10 @@ def run(args):
         if args.resume:
             previous = validate_results(read_json(output))
             old, = previous["runs"]
-            if previous["questions"] != questions or any(old[k] != run_record[k] for k in ("name", "config", "profile")):
+            # Checkpoints from before the Linux adapter always used the Windows grader.
+            old_profile = {"grader": WINDOWS_GRADER_LABEL, "os": profile["os"], **old["profile"]}
+            if (previous["questions"] != questions or old_profile != profile
+                    or any(old[k] != run_record[k] for k in ("name", "config"))):
                 raise ValueError("Saved benchmark uses different questions, settings, or model label")
             run_record["results"].update(old["results"])
         elif output.exists():
@@ -286,29 +324,108 @@ def validate_results(data):
         raise ValueError("Expected a TsugunamiLLMBench result file with no raw content")
     if data["version"] != 1 or data["redacted"] is not True or data["suiteDigest"] != TRUTH_SHA256:
         raise ValueError("Result uses a different question set")
+    if data["id"] not in {"truth200", "truth200-reference"} or not isinstance(data["title"], str):
+        raise ValueError("Invalid result title or identifier")
     questions = data["questions"]
     categories = ["数理", "コード", "科学", "指示遵守"]
-    if len(questions) != 200 or any(
-        q != {"id": f"q{i:03}", "case": f"#{i}", "category": categories[(i - 1) // 50], "seed": q.get("seed")}
-        or type(q.get("seed")) is not int for i, q in enumerate(questions, 1)
+    if not isinstance(questions, list) or len(questions) != 200 or any(
+        not isinstance(q, dict) or
+        q != {"id": f"q{i:03}", "case": f"#{i}", "category": categories[(i - 1) // 50], "seed": 999 + i}
+        for i, q in enumerate(questions, 1)
     ):
         raise ValueError("Result includes an invalid question index")
     ids = {q["id"] for q in questions}
+    if not isinstance(data["runs"], list) or not data["runs"]:
+        raise ValueError("Expected at least one run")
     for record in data["runs"]:
-        if set(record) != {"name", "config", "profile", "results"}:
+        if not isinstance(record, dict) or set(record) != {"name", "config", "profile", "results"}:
             raise ValueError("Unexpected information in run record")
+        if not isinstance(record["name"], str) or not record["name"].strip():
+            raise ValueError("A run needs a display label")
         config = record["config"]
-        if set(config) != {"model", "options"} or not config["options"].keys() <= REQUEST_FIELDS:
+        if (not isinstance(config, dict) or set(config) != {"model", "options"}
+                or not isinstance(config["model"], str) or not config["model"].strip()):
             raise ValueError("Unexpected run settings")
-        if not record["profile"].keys() <= set(PROFILE_FIELDS):
+        validate_options(config["options"])
+        profile = record["profile"]
+        if (not isinstance(profile, dict) or not profile.keys() <= set(PROFILE_FIELDS)
+                or any(not isinstance(value, str) and not number(value) for value in profile.values())):
             raise ValueError("Unexpected profile fields")
-        if not record["results"].keys() <= ids:
+        if not isinstance(record["results"], dict) or not record["results"].keys() <= ids:
             raise ValueError("Unknown question in results")
         for result in record["results"].values():
-            if (set(result) != {"verdict", *RESULT_FIELDS} or result["verdict"] not in FINAL_VERDICTS
+            if (not isinstance(result, dict) or set(result) != {"verdict", *RESULT_FIELDS}
+                    or not isinstance(result["verdict"], str) or result["verdict"] not in FINAL_VERDICTS
                     or any(result[k] is not None and (not number(result[k]) or result[k] < 0) for k in RESULT_FIELDS)):
                 raise ValueError("Results may contain only verdicts and numeric measurements")
     return data
+
+
+def convert_local(args):
+    items = truth_items(truth_directory(args.truth_dir))
+    questions = public_questions(items)
+    source = read_json(args.input)
+    original = source.get("questions", [])
+    runs = source.get("runs", [])
+    if source.get("id") != "truth200" or len(original) != len(questions) or len(runs) != 1:
+        raise ValueError("Expected a LocalLLM Truth 200 run file")
+    for old, item in zip(original, items):
+        if (old.get("id"), old.get("prompt"), old.get("seed")) != (item["id"], item["prompt"], item["seeds"][0]):
+            raise ValueError("The original run uses different questions or seeds")
+    old, = runs
+    lookup = {item["id"]: q["id"] for item, q in zip(items, questions)}
+    converted = {
+        "name": args.label or old["name"],
+        "config": {"model": old["config"]["model"], "options": old["config"]["options"]},
+        "profile": profile_from(args.profile),
+        "results": {lookup[key]: {"verdict": row["verdict"], **{field: row.get(field) for field in RESULT_FIELDS}}
+                    for key, row in old["results"].items()},
+    }
+    output = args.output.resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    data = validate_results(result_set(questions, [converted]))
+    with output_lock(output):
+        if output.exists():
+            raise ValueError("Choose a new output file for conversion")
+        save(output, data)
+    print(output)
+
+
+def merge_runs(records, incoming):
+    merged = records.copy()
+    for run in incoming:
+        previous = merged.get(run["name"])
+        if previous:
+            old, new = previous["results"], run["results"]
+            if previous["config"] != run["config"] or previous["profile"] != run["profile"]:
+                raise ValueError(f"Different settings use the label {run['name']!r}; give each configuration a distinct label")
+            if all(key in new and new[key] == value for key, value in old.items()):
+                pass
+            elif all(key in old and old[key] == value for key, value in new.items()):
+                continue
+            else:
+                raise ValueError(f"Different measurements use the label {run['name']!r}; give each run a distinct label")
+        merged[run["name"]] = run
+    return merged
+
+
+def load_datasets(example, files, directory):
+    warnings = []
+    if directory and not directory.is_dir():
+        warnings.append(f"結果フォルダーがありません ({directory.name})")
+    discovered = sorted(directory.glob("*.json")) if directory else []
+    paths = dict.fromkeys(path.resolve() for path in [*files, *discovered])
+    records = {}
+    for path in paths:
+        try:
+            data = validate_results(read_json(path))
+            if data["questions"] != example["questions"]:
+                raise ValueError("Saved runs use different question indexes")
+            records = merge_runs(records, data["runs"])
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            warnings.append(f"{path.name}: {exc.strerror if isinstance(exc, OSError) else exc}")
+    imported = [result_set(example["questions"], list(records.values()))] if records else []
+    return {"datasets": [*imported, example], "warnings": warnings}
 
 
 def reference(args):
@@ -339,16 +456,8 @@ def serve(args):
     }
 
     def load_data():
-        discovered = sorted(args.results_dir.glob("*.json")) if args.results_dir else []
-        paths = dict.fromkeys(path.resolve() for path in [*(args.results or []), *discovered])
-        records = []
-        for path in paths:
-            data = validate_results(read_json(path))
-            if data["questions"] != example["questions"]:
-                raise ValueError("Saved runs use different question indexes")
-            records.extend(data["runs"])
-        imported = [result_set(example["questions"], records)] if records else []
-        return json.dumps([*imported, example], ensure_ascii=False, allow_nan=False).encode("utf-8")
+        data = load_datasets(example, args.results or [], args.results_dir)
+        return json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -376,7 +485,6 @@ def serve(args):
             self.end_headers()
             self.wfile.write(content)
 
-    load_data()
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         print(f"http://127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()
@@ -405,9 +513,15 @@ def main():
     reference_parser.add_argument("--truth-dir", type=Path)
     reference_parser.add_argument("--question", type=int)
     reference_parser.add_argument("--output", type=Path)
+    converter = commands.add_parser("convert-local", help="Convert a LocalLLM Truth 200 run to a comparison result")
+    converter.add_argument("--truth-dir", type=Path)
+    converter.add_argument("--input", required=True, type=Path)
+    converter.add_argument("--profile", required=True, type=Path)
+    converter.add_argument("--label")
+    converter.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     try:
-        {"serve": serve, "run": run, "reference": reference}[args.mode](args)
+        {"serve": serve, "run": run, "reference": reference, "convert-local": convert_local}[args.mode](args)
     except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"{exc}\n")
     except KeyboardInterrupt:

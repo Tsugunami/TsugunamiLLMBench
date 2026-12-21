@@ -2,7 +2,7 @@
 
 ## 問題と参照解
 
-TruthBenchmark 1.3.3 が選定した公式 Truth 200を使用します。AIME、LiveCodeBench、GPQA Diamond、IFEvalが各50問です。コード採点用テストは1,971件です。公式アプリの準備機能で、配布元から問題パック `truth200.json.gz` と採点ランタイムを取得します。Tsugunami LLM Benchはこの版の問題パックを照合し、同じ順序、問題文、採点器を使います。 [公式パックの準備手順](https://github.com/yunjingyu/TruthBenchmark/blob/16de22460430601fcc7821d01cba828043f373a3/docs/packs.md)
+TruthBenchmark 1.3.3 が選定した公式 Truth 200を使用します。AIME、LiveCodeBench、GPQA Diamond、IFEvalが各50問です。コード採点用テストは1,971件です。[Windows](WINDOWS.md)では公式アプリ、[Linux単体](LINUX.md#linux単体で計測する未検証)では配布元の固定版を取得する準備スクリプトを使います。どちらも同じ問題パックを照合します。Linux単体の全200問計測とWindowsとの判定一致は今回未検証です。 [公式パックの準備手順](https://github.com/yunjingyu/TruthBenchmark/blob/16de22460430601fcc7821d01cba828043f373a3/docs/packs.md)
 
 | 分野 | 参照解・採点基準 |
 |---|---|

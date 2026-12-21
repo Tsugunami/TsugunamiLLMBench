@@ -1,4 +1,5 @@
 {
+  "os": "Windows",
   "quantization": "実際の量子化名と形式",
   "engine": "エンジン名・バージョンまたはコミット",
   "gpu": "GPU型番・VRAM",

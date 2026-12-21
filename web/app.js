@@ -7,11 +7,14 @@ const symbols = { pass: "✓", fail: "×", limit: "!", pending: "—" };
 const finalVerdicts = new Set(["pass", "fail", "limit"]);
 const maxModels = 7;
 const replayDurationMs = 40000;
+const truthDigest = "56a51aeed719710b329fe33ea38bea24123b96c787acb05517b3041f27077aa3";
+const resultFields = ["verdict", "tokens", "seconds", "ttft", "firstText", "effectivePP", "effectiveTG", "enginePP", "engineTG"];
 const profileFields = {
-  quantization: "量子化", engine: "推論エンジン", gpu: "GPU", cpu: "CPU", ram: "RAM",
+  os: "推論サーバーのOS", quantization: "量子化", engine: "推論エンジン", gpu: "GPU", cpu: "CPU", ram: "RAM",
   thinking: "思考モード", thinking_budget: "思考予算", context_tokens: "コンテキスト",
   kv_cache: "KVキャッシュ", drafting: "投機・ドラフター", top_k: "top_k（サーバー）",
   server_parallel: "サーバー並列枠", cache: "キャッシュ", extra: "追加条件",
+  grader: "採点ランタイム",
 };
 const format = new Intl.NumberFormat("ja-JP", { maximumFractionDigits: 1 });
 const efficiencyFormat = new Intl.NumberFormat("ja-JP", { maximumFractionDigits: 3 });
@@ -39,6 +42,16 @@ function node(tag, className, content) {
 function runColor(element, index) {
   element.style.setProperty("--run-color", colors[index % colors.length]);
   return element;
+}
+
+function osBadge(run) {
+  const platform = run.profile?.os;
+  const [label, style] = platform === "Windows" ? ["Win", "win"]
+    : platform === "Linux" ? ["Linux", "linux"]
+    : platform === "macOS" ? ["macOS", "mac"] : ["未記録", "unknown"];
+  const badge = node("span", `os-badge os-${style}`, label);
+  badge.title = `推論サーバーのOS: ${platform ?? "未記録"}`;
+  return badge;
 }
 
 function setOptions(select, rows, value) {
@@ -180,7 +193,9 @@ function modelLabel(run, settings = false) {
     const subtitle = [quantization || "量子化 未記録", thinkingLabel].join(" · ");
     const metadata = node("span", "model-profile", subtitle);
     metadata.title = subtitle;
-    header.append(label, metadata);
+    const heading = node("div", "model-heading");
+    heading.append(osBadge(run), label);
+    header.append(heading, metadata);
   } else header.append(node("span", "model-caption", run.name));
   return header;
 }
@@ -288,7 +303,8 @@ function paintRanking(stats) {
     const featured = i < 3;
     const item = runColor(node("li", featured ? "rank-item rank-feature" : "rank-item rank-line"), run.i);
     if (featured && value !== null) item.classList.add(`rank-place-${rank}`);
-    const name = node("span", "rank-name", run.name);
+    const name = node("span", "rank-model");
+    name.append(osBadge(run), node("span", "rank-name", run.name));
     const place = value === null ? "—" : `${rank}位`;
     const score = node("strong", "rank-count", value === null ? "—" : format.format(value));
     if (value !== null) score.append(node("small", "rank-unit", unit));
@@ -424,19 +440,53 @@ function tick(now) {
 }
 
 function validate(data) {
-  if (data?.version !== 1 || !data.id || !Array.isArray(data.questions) || !Array.isArray(data.runs)
-      || !data.questions.length || data.redacted !== true || typeof data.suiteDigest !== "string") throw new Error("比較データの形式が一致しません。");
-  const ids = new Set(data.questions.map(({ id }) => id));
-  if (ids.size !== data.questions.length || data.questions.some((q) => !q.id || !q.category || Object.hasOwn(q, "prompt"))) {
-    throw new Error("設問の形式が一致しません。");
+  if (data?.version !== 1 || !["truth200", "truth200-reference"].includes(data.id) || typeof data.title !== "string"
+      || !Array.isArray(data.questions) || data.questions.length !== 200 || !Array.isArray(data.runs) || !data.runs.length
+      || data.redacted !== true || data.suiteDigest !== truthDigest) {
+    throw new Error("対応するTsugunami LLM Benchの結果JSONを選択してください。");
   }
+  const categories = ["数理", "コード", "科学", "指示遵守"];
+  if (data.questions.some((q, i) => !q || Object.keys(q).length !== 4 ||
+      q.id !== "q" + String(i + 1).padStart(3, "0") || q.case !== "#" + (i + 1) ||
+      q.category !== categories[Math.floor(i / 50)] || q.seed !== i + 1000)) {
+    throw new Error("設問番号とseedがTruth 200の参照版に一致しません。");
+  }
+  const ids = new Set(data.questions.map(({ id }) => id));
   for (const run of data.runs) {
-    if (!run.name || !run.results || Object.entries(run.results).some(([id, r]) =>
-      !ids.has(id) || !r || !Object.hasOwn(verdicts, r.verdict) || Object.hasOwn(r, "answer"))) {
+    if (!run || typeof run.name !== "string" || !run.name.trim() || !run.results || Array.isArray(run.results)
+        || typeof run.results !== "object" || !run.config || !run.profile || Object.entries(run.results).some(([id, r]) =>
+          !ids.has(id) || !r || !finalVerdicts.has(r.verdict) || Object.keys(r).length !== resultFields.length
+          || resultFields.slice(1).some((field) => r[field] !== null && (!Number.isFinite(r[field]) || r[field] < 0)))) {
       throw new Error("計測結果の形式が一致しません。");
     }
   }
   return data;
+}
+
+function sameContent(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => sameContent(a[key], b[key]));
+}
+
+function mergeRuns(records, runs) {
+  const merged = new Map(records);
+  for (const run of runs) {
+    const previous = merged.get(run.name);
+    if (previous) {
+      if (!sameContent(previous.config, run.config) || !sameContent(previous.profile, run.profile)) {
+        throw new Error(`「${run.name}」に異なる設定が含まれています。構成ごとに表示名を分けてください。`);
+      }
+      const covers = (earlier, later) => Object.entries(earlier).every(([id, row]) => sameContent(row, later[id]));
+      if (!covers(previous.results, run.results)) {
+        if (covers(run.results, previous.results)) continue;
+        throw new Error(`「${run.name}」に異なる計測値が含まれています。計測ごとに表示名を分けてください。`);
+      }
+    }
+    merged.set(run.name, run);
+  }
+  return merged;
 }
 
 $("import").addEventListener("click", () => $("files").click());
@@ -444,25 +494,26 @@ $("files").addEventListener("change", async () => {
   try {
     const files = [...$("files").files];
     if (!files.length) return;
-    const imported = await Promise.all(files.map(async (file) => validate(JSON.parse(await file.text()))));
-    const reference = imported[0];
-    const importId = "import-" + reference.id;
-    const prior = datasets.find(({ id }) => id === importId);
-    const sources = [prior, ...imported].filter(Boolean);
-    const signature = (data) => JSON.stringify(data.questions.map(({ id, seed, category }) => [id, seed, category]));
-    const questionSignature = signature(reference);
-    if (sources.some((source) => source.runs.length === 0 || source.suiteDigest !== reference.suiteDigest || signature(source) !== questionSignature)) {
-      throw new Error("比較するファイルの設問と並び順を揃えてください。");
+    const personal = datasets.find(({ id }) => id === "import-truth200") ?? datasets.find(({ id }) => id === "truth200");
+    let names = new Map((personal?.runs ?? []).map((run) => [run.name, run]));
+    let reference;
+    const warnings = [];
+    for (const file of files) {
+      try {
+        const source = validate(JSON.parse(await file.text()));
+        names = mergeRuns(names, source.runs);
+        reference ??= source;
+      } catch (error) {
+        warnings.push(`${file.name} — ${error.message}`);
+      }
     }
-    const names = new Map();
-    for (const source of sources) {
-      for (const run of source.runs) names.set(run.name, run);
+    if (reference) {
+      datasets = datasets.filter(({ id }) => id !== "import-truth200").concat({
+        ...reference, id: "import-truth200", title: "Truth 200 · 取り込んだ記録", runs: [...names.values()],
+      });
+      chooseDataset("import-truth200");
     }
-    datasets = datasets.filter(({ id }) => id !== importId).concat({
-      ...reference, id: importId, title: reference.title + "（読込）", runs: [...names.values()],
-    });
-    $("message").textContent = "";
-    chooseDataset(importId);
+    $("message").textContent = warnings.join("\n");
   } catch (error) {
     $("message").textContent = error.message;
   } finally {
@@ -528,11 +579,12 @@ async function load() {
   try {
     const response = await fetch("/api/data");
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const builtIn = (await response.json()).map(validate);
+    const payload = await response.json();
+    const builtIn = payload.datasets.map(validate);
     datasets = builtIn.concat(datasets.filter((dataset) => dataset.id.startsWith("import-")));
     const requested = datasets.find(({ id }) => id === location.hash.slice(1));
     if (!selected) chooseDataset((requested ?? datasets[0]).id);
-    $("message").textContent = "";
+    $("message").textContent = payload.warnings.join("\n");
   } catch (error) {
     $("message").textContent = `計測記録を読み込めませんでした。 ${error.message}`;
   }

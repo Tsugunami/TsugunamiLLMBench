@@ -1,10 +1,10 @@
 # Tsugunami LLM Bench
 
-ローカルLLMを、同じ200問で計測する比較ツールです。通過率とTG・プリフィル・TTFTに加え、完了時間とトークン効率を表示します。各構成の量子化と思考設定をモデル名の下に、詳細なパラメータをモデル名を押して開く画面に表示します。
+ローカルLLMを、同じ200問で計測する比較ツールです。通過率とTG・プリフィル・TTFTに加え、完了時間とトークン効率を表示します。上段とランキングに推論サーバーのOSを色別に表示します。各構成の量子化と思考設定はモデル名の下にあり、モデル名を押すと詳細なパラメータを確認できます。
 
 ## 結果を見る
 
-Python 3.10以降で起動し、[比較画面](http://127.0.0.1:8793/)を開きます。参考実測を見るだけなら問題パックもモデルも不要です。
+Windows・LinuxともPython 3.10以降で起動し、[比較画面](http://127.0.0.1:8793/)を開きます。参考実測を見るだけなら問題パックもモデルも不要です。LinuxでPythonの実行名が `python3` の場合は、下記の `python` を `python3` に読み替えます。
 
 ```powershell
 python bench.py serve
@@ -14,17 +14,16 @@ python bench.py serve
 
 ## 計測する
 
-1. Windowsで [TruthBenchmarkの公開版](https://github.com/yunjingyu/TruthBenchmark) を開き、**Prepare from sources** で公式200問と採点器を用意します。別の場所に準備した場合は `--truth-dir` で指定します。
-2. [計測条件のひな型](profiles/example.json)をコピーし、量子化、ハードウェア、実際の思考予算、サンプリング、KV、ドラフターなどを記入します。
-3. OpenAI互換の推論サーバーを起動して1モデルずつ実行します。初回は `--end 1` で接続と採点を確認できます。完走するときは `--end 1` を外し、`--resume` を追加します。
-
-```powershell
-Copy-Item profiles/example.json private-profile.json
-# private-profile.json を編集して実際の値を記録
-python bench.py run --base-url http://127.0.0.1:8080/v1 --model MODEL_ID --label "量子化と設定がわかる名前" --profile private-profile.json --output results/model-a.json
-python bench.py serve --results-dir results
-```
+| 推論サーバー | 計測・採点 | 手順と検証状況 |
+|---|---|---|
+| Windows | Windowsの公式採点器 | [Windows手順](docs/WINDOWS.md) · 参考実測に使用 |
+| Linux／NAS | Windowsの公式採点器 | [Linux手順の別PC構成](docs/LINUX.md#linuxで推論しwindows側で計測する) · NASの参考実測に使用 |
+| Linux | Linuxのみ | [Linux単体手順](docs/LINUX.md#linux単体で計測する未検証) · **今回の全200問計測とWindowsとの判定一致は未検証** |
 
 [計測手順と比較条件](docs/PROTOCOL.md)に固定パラメータ、モデルへ送るメッセージ、公式採点、速度と通過率の読み方を記載しています。[問題と参照解をローカルで確認する方法](docs/PROTOCOL.md#問題と参照解)も同じページにあります。
+
+## 結果を取り込む
+
+WindowsとLinuxで出力形式は共通です。`results/` に計測結果を集めて `python bench.py serve --results-dir results` を実行するか、画面の「結果を読み込む」で複数のJSONを選びます。以前のLocalLLMランナーのJSONは変換して取り込めます。 [取り込み手順](docs/IMPORT.md)
 
 コードは [MIT](LICENSE) です。公式問題パック・採点データには各配布元の条件が適用されます。 [TruthBenchmarkの配布条件](https://github.com/yunjingyu/TruthBenchmark/blob/16de22460430601fcc7821d01cba828043f373a3/docs/distribution.md)
