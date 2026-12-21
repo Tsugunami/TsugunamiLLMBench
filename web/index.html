@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tsugunami LLM Bench</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="shell top-inner">
+      <div class="brand"><span class="brand-icon" aria-hidden="true">▥</span> Tsugunami LLM Bench</div>
+      <label class="field suite-field"><span class="visually-hidden">計測記録</span><select id="dataset" disabled></select></label>
+      <div class="top-actions">
+        <details id="model-picker" class="model-picker" hidden>
+          <summary id="selection-label">表示する構成</summary>
+          <div class="picker-menu">
+            <p id="selection-limit">最大7構成。入れ替えるときは現在の選択を外します。</p>
+            <div id="runs" class="run-picker" role="group" aria-labelledby="selection-limit"></div>
+          </div>
+        </details>
+        <button id="import" class="secondary">結果を読み込む</button>
+      </div>
+      <input type="file" id="files" accept=".json,application/json" multiple hidden>
+    </div>
+  </header>
+  <main class="shell">
+    <p id="message" role="status">計測結果を読み込んでいます。</p>
+    <div id="board" hidden>
+      <div id="playback" class="toolbar">
+        <button id="play" class="primary">▶ 再生</button>
+        <label class="timeline">
+          <span class="visually-hidden">再生位置</span>
+          <input id="seek" type="range" min="0" value="0" step="any">
+        </label>
+        <label class="field"><span class="visually-hidden">再生速度</span>
+          <select id="speed"><option value="1">1×</option><option value="2">2×</option><option value="0.5">0.5×</option></select>
+        </label>
+        <output id="progress" for="seek"></output>
+      </div>
+      <section class="panel score-panel" aria-label="構成別の比較">
+        <header class="section-head score-head">
+          <p id="case-meta"></p>
+          <label class="field"><span class="visually-hidden">TG・プリフィルの計測方法</span>
+            <select id="metric-method">
+              <option value="effective">クライアント実効値</option>
+              <option value="engine">エンジン計測値</option>
+            </select>
+          </label>
+        </header>
+        <table id="score-table" class="score-table">
+          <thead><tr>
+            <th scope="col">モデル</th>
+            <th scope="col">累計トークン</th>
+            <th scope="col" title="表示範囲の中央値">TG <small>tok/s</small></th>
+            <th scope="col" title="表示範囲の中央値">プリフィル <small>tok/s</small></th>
+            <th scope="col" title="表示範囲の中央値">TTFT <small>ms</small></th>
+            <th scope="col" title="出力1,000トークンあたりの通過数">トークン効率 <small>/1k</small></th>
+            <th scope="col">設問の判定</th>
+            <th scope="col" title="表示範囲の最後の設問までの累計推論時間">完了時間</th>
+            <th id="score-label" scope="col">通過率</th>
+          </tr></thead>
+          <tbody id="scores"></tbody>
+        </table>
+        <p id="empty-runs" class="empty" hidden>全問の計測が完了した記録がありません。</p>
+      </section>
+      <section id="matrix" class="panel matrix" aria-labelledby="matrix-title">
+        <header class="section-head">
+          <div class="section-title"><h2 id="matrix-title">設問別の結果</h2><span id="counts"></span></div>
+          <div class="controls">
+            <label class="field">カテゴリ <select id="category"></select></label>
+            <label class="check"><input type="checkbox" id="disagreement"> 判定差のみ</label>
+          </div>
+        </header>
+        <div id="grids" class="grids"></div>
+        <div class="legend">
+          <span><i class="pass"></i> 通過</span><span><i class="fail"></i> 不通過</span>
+          <span><i class="limit"></i> 出力上限</span><span><i class="pending"></i> 未表示／記録なし</span>
+        </div>
+      </section>
+      <section id="ranking" class="panel ranking" aria-labelledby="ranking-title">
+        <header class="section-head">
+          <div class="section-title"><h2 id="ranking-title">ランキング</h2><span id="rank-basis">累計通過数</span></div>
+          <div id="rank-mode" class="rank-mode" role="group" aria-label="ランキングの指標">
+            <button type="button" data-rank="speed" aria-pressed="false">速度</button>
+            <button type="button" data-rank="passed" aria-pressed="true">通過数</button>
+          </div>
+        </header>
+        <ol id="rank-list" class="rank-list"></ol>
+      </section>
+    </div>
+  </main>
+  <dialog id="run-settings" aria-labelledby="settings-title">
+    <header class="section-head">
+      <h2 id="settings-title">計測設定</h2>
+      <form method="dialog"><button>閉じる</button></form>
+    </header>
+    <dl id="settings-fields"></dl>
+  </dialog>
+</body>
+</html>

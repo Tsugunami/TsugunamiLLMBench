@@ -1,0 +1,8 @@
+/private/
+/results/
+__pycache__/
+*.py[cod]
+*.lock
+.env
+.env.*
+/private-profile.json

@@ -1,0 +1,16 @@
+{
+  "quantization": "実際の量子化名と形式",
+  "engine": "エンジン名・バージョンまたはコミット",
+  "gpu": "GPU型番・VRAM",
+  "cpu": "CPU型番",
+  "ram": "RAM容量",
+  "thinking": "オン",
+  "thinking_budget": 8192,
+  "context_tokens": 32768,
+  "kv_cache": "実際のKV形式",
+  "drafting": "ドラフター名と深度、または無効",
+  "top_k": "サーバーで実際に使った値、未確認の場合は未記録",
+  "server_parallel": 1,
+  "cache": "プリフィクスキャッシュとウォームアップの条件",
+  "extra": "GPU電力制限、オフロード、パックの版など"
+}
